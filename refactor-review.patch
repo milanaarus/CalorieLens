@@ -1,0 +1,389 @@
+--- a/RELEASE-NOTES.md
++++ b/RELEASE-NOTES.md
+@@ -0,0 +1,30 @@
++# CalorieVision 1.0.0 — кандидат на выпуск
++
++Подготовлено 14.12.2026 в отдельной ветке codex/release-1-quality.
++Независимое ревью ожидается: участники команды пока не могут проверить изменения.
++Тег и окончательный выпуск следует создавать после ревью и проверки развёртывания.
++
++## Изменения
++- Из Results.jsx выделены FoodItemEditor, MealSummary, MealPhoto и DraftPrompt.
++  Состояние и обработчики остаются в странице. Это частичный рефакторинг;
++  выделение поиска и черновика в хуки и разделение main.py ещё не выполнены.
++- В парсере Open Food Facts разделены преобразование и проверка КБЖУ.
++  Полные данные обязательны; явно введённые нули принимаются.
++- Проверка /api/db/health возвращает 503 и нейтральное сообщение при ошибке БД.
++  В ответ и журнал не попадает текст исключения с реквизитами подключения.
++- Версии frontend, lock-файла и API согласованы: 1.0.0.
++
++## Проверки
++До изменений: 29 серверных, 9 клиентских тестов; сборка успешна.
++После изменений: результаты находятся в RELEASE-VERIFICATION.md.
++Браузер, локальная временная SQLite: регистрация, ручной выбор риса,
++150 г = 195 ккал; изменение на 230 г = 299 ккал; восстановление черновика,
++подтверждение порции, сохранение, чтение истории — успешно.
++Это проверка разработчика, а не независимое ревью другого участника.
++
++## Ограничения
++Исходная YOLOv8n COCO поддерживает десять пищевых классов и может ошибаться.
++Вес по фотографии не измеряется. Состав и массу проверяет пользователь.
++Модель не дообучалась; качество распознавания этим выпуском не улучшено.
++Публичный Render и PostgreSQL проверяются отдельно после развёртывания.
++Обновление main и запуск production в этой ветке не выполнялись.
+--- a/RELEASE-VERIFICATION.md
++++ b/RELEASE-VERIFICATION.md
+@@ -0,0 +1,52 @@
++# Проверка кандидата 1.0.0, 14.12.2026
++
++Исходная версия: da13d19e226ccfd49f2979a55c9d74f72f2f3f21.
++Проверки выполнены локально разработчиком на Windows, Python 3.11.
++Проверяется код из распакованного production-пакета, а не старый корневой каркас.
++
++| Проверка | До | После |
++|---|---:|---:|
++| Серверные тесты unittest | 29 успешно | 33 успешно |
++| Клиентские тесты Node | 9 успешно | 9 успешно |
++| Production-сборка Vite | Успешна | Успешна |
++| Синтаксические ошибки Python, AST | 0 | 0 |
++| Максимальная ветвистость Python, CV-Quality 1.0 | 17 | 15 |
++| Ветвистость parse_product | 17 | 9 |
++| Размер Results.jsx, символы | 17144 | 13335 |
++| Широкие except Exception | 3 | 2 |
++| Строки длиннее 120 символов | 129 | 140 |
++
++CV-Quality считает: 1 + if/for/while/except/условные выражения + булевы
++операторы + генераторы списков. Вложенные функции измеряются отдельно.
++Это определённая для проекта метрика, а не результат Radon и не оценка
++безопасности. Область: backend/app/**/*.py и frontend/src/**/*.{js,jsx}.
++Исключены тесты, CSS, JSON, модели и зависимости. Сложность JS и процент
++покрытия не измерялись. Размер проекта вырос из-за выделенных компонентов;
++число длинных строк не улучшилось. Их форматирование остаётся отдельной задачей.
++
++Новые регрессионные проверки: успешная готовность БД, ошибка БД = 503 без
++реквизитов в ответе/журнале, программная ошибка не маскируется отказом БД,
++границы и некорректные данные Open Food Facts (с подслучаями).
++
++Браузерная проверка в изолированной временной SQLite: регистрация → ручной
++ввод → рис 150 г = 195 ккал → изменение на 230 г → перезагрузка →
++восстановление черновика → подтверждение → сохранение → история 299 ккал.
++Это фактический локальный прогон. Публичный Render в него не входит.
++
++## Проверка другим участником — ожидается
++
++- Сравнить refactor-review.patch с содержимым пакета и исходной версией.
++- Запустить серверные тесты, клиентские тесты и сборку по RUN-CURRENT.md.
++- Повторить расчёт, замену продукта с сохранением массы, изменение приготовления,
++  восстановление черновика и сохранение в историю.
++- При ошибке БД убедиться в 503 без текста исключения.
++- Указать своё имя, дату, проверенный коммит и замечания в PR.
++
++До подтверждения этих действий ревью не считается выполненным.
++
++## Условия включения в main и окончательного выпуска
++
++Все тесты и сборка проходят; новых критических дефектов нет; нет секретов и
++личных БД; независимый участник проверил код; замечания устранены. После
++развёртывания отдельно проверяются /health, /api/db/health, вход, сохранение
++и история. После этого фиксируется тег v1.0.0 и публикуется выпуск.
+--- a/VERSION
++++ b/VERSION
+@@ -0,0 +1 @@
++1.0.0
+--- a/backend/app/main.py
++++ b/backend/app/main.py
+@@ -2,6 +2,9 @@
+ from fastapi.middleware.cors import CORSMiddleware
+ from fastapi import HTTPException, Header
+ from sqlalchemy import text
++from sqlalchemy.exc import SQLAlchemyError
++from fastapi.responses import JSONResponse
++import logging
+ from sqlalchemy.orm import Session
+ from sqlalchemy import func
+ from typing import Literal
+@@ -61,8 +64,9 @@
+     try:
+         db.execute(text("SELECT 1"))
+         return {"database": "connected"}
+-    except Exception as e:
+-        return {"database": "error", "detail": str(e)}
++    except SQLAlchemyError:
++        logging.getLogger(__name__).error("Database readiness query failed")
++        return JSONResponse(status_code=503, content={"database": "unavailable"})
+ 
+ 
+ @app.get("/api/foods/search")
+--- a/backend/app/services/openfoodfacts_service.py
++++ b/backend/app/services/openfoodfacts_service.py
+@@ -15,22 +15,37 @@
+     pass
+ 
+ 
++NUTRIENT_FIELDS = {
++    'calories_per_100g': 'energy-kcal_100g',
++    'protein_per_100g': 'proteins_100g',
++    'fat_per_100g': 'fat_100g',
++    'carbs_per_100g': 'carbohydrates_100g',
++}
++
++
++def _nutrient_values(nutriments):
++    """Convert a complete set; a missing value must never become zero."""
++    raw = {key: nutriments.get(field) for key, field in NUTRIENT_FIELDS.items()}
++    if raw['calories_per_100g'] is None and nutriments.get('energy-kj_100g') is not None:
++        raw['calories_per_100g'] = float(nutriments['energy-kj_100g']) / 4.184
++    return {key: float(value) for key, value in raw.items()}
++
++
++def _valid_nutrients(values):
++    return all(
++        math.isfinite(value) and 0 <= value <= (1000 if key == 'calories_per_100g' else 100)
++        for key, value in values.items()
++    )
++
++
+ def parse_product(product):
+     try:
+         name = product.get('product_name')
+         code = str(product.get('code', ''))
+         if not isinstance(name, str) or not name.strip() or not re.fullmatch(r'[0-9]{8,14}', code):
+             return None
+-        n = product.get('nutriments') or {}
+-        kcal = n.get('energy-kcal_100g')
+-        if kcal is None and n.get('energy-kj_100g') is not None:
+-            kcal = float(n['energy-kj_100g']) / 4.184
+-        # Missing macros must never silently become zero.
+-        values = dict(zip(('calories_per_100g','protein_per_100g','fat_per_100g','carbs_per_100g'),
+-                          map(float, (kcal,n.get('proteins_100g'),n.get('fat_100g'),n.get('carbohydrates_100g')))))
+-        if any(not math.isfinite(v) or v < 0 for v in values.values()):
+-            return None
+-        if values['calories_per_100g'] > 1000 or any(values[k] > 100 for k in values if k != 'calories_per_100g'):
++        values = _nutrient_values(product.get('nutriments') or {})
++        if not _valid_nutrients(values):
+             return None
+         brands = product.get('brands') or []
+         return {'name': name.strip()[:255], **values, 'source': 'Open Food Facts',
+--- a/backend/tests/test_online_nutrition.py
++++ b/backend/tests/test_online_nutrition.py
+@@ -8,6 +8,24 @@
+ 
+ 
+ class OnlineNutritionTests(unittest.TestCase):
++    def test_parser_boundaries_and_malformed_payloads(self):
++        good = {'product_name': ' Test ', 'code': '12345678', 'brands': ['A', 'B'],
++                'nutriments': {'energy-kcal_100g': 1000, 'proteins_100g': 100,
++                               'fat_100g': 0, 'carbohydrates_100g': 0}}
++        result = parse_product(good)
++        self.assertEqual(result['name'], 'Test')
++        self.assertEqual(result['brands'], 'A, B')
++        self.assertEqual(result['calories_per_100g'], 1000)
++        for field in good['nutriments']:
++            for value in (None, '', -1, float('inf'), float('nan'), 1001):
++                with self.subTest(field=field, value=value):
++                    product = {**good, 'nutriments': {**good['nutriments'], field: value}}
++                    self.assertIsNone(parse_product(product))
++        for product in (None, [], {}, {'product_name': 'Test', 'code': 'bad'},
++                        {**good, 'nutriments': 'invalid'}):
++            with self.subTest(product=product):
++                self.assertIsNone(parse_product(product))
++
+     def test_incomplete_or_invalid_macros_are_not_zero_filled(self):
+         p = {'product_name':'Pizza','code':'5024530005316','nutriments':{'energy-kcal_100g':256}}
+         self.assertIsNone(parse_product(p))
+--- a/backend/tests/test_readiness.py
++++ b/backend/tests/test_readiness.py
+@@ -0,0 +1,32 @@
++"""Readiness reports failure without publishing connection details."""
++import asyncio
++import json
++import unittest
++from unittest.mock import Mock
++
++from sqlalchemy.exc import OperationalError
++from app.main import db_health_check
++
++
++class ReadinessTests(unittest.TestCase):
++    def test_available_database(self):
++        db = Mock()
++        self.assertEqual(asyncio.run(db_health_check(db)), {'database': 'connected'})
++        db.execute.assert_called_once()
++
++    def test_unavailable_database_is_503_and_does_not_leak_details(self):
++        db = Mock()
++        secret = 'postgresql://test:private-password@private-host/example'
++        db.execute.side_effect = OperationalError('SELECT 1', {}, Exception(secret))
++        with self.assertLogs('app.main', level='ERROR') as logs:
++            response = asyncio.run(db_health_check(db))
++        self.assertEqual(response.status_code, 503)
++        self.assertEqual(json.loads(response.body), {'database': 'unavailable'})
++        self.assertNotIn(secret, response.body.decode())
++        self.assertNotIn(secret, '\n'.join(logs.output))
++
++    def test_programming_errors_are_not_misreported_as_database_outages(self):
++        db = Mock()
++        db.execute.side_effect = TypeError('unexpected programming error')
++        with self.assertRaises(TypeError):
++            asyncio.run(db_health_check(db))
+--- a/frontend/package-lock.json
++++ b/frontend/package-lock.json
+@@ -1,12 +1,12 @@
+ {
+   "name": "calvision-frontend",
+-  "version": "0.0.0",
++  "version": "1.0.0",
+   "lockfileVersion": 3,
+   "requires": true,
+   "packages": {
+     "": {
+       "name": "calvision-frontend",
+-      "version": "0.0.0",
++      "version": "1.0.0",
+       "dependencies": {
+         "axios": "^1.7.5",
+         "react": "^18.3.1",
+--- a/frontend/package.json
++++ b/frontend/package.json
+@@ -1,7 +1,7 @@
+ {
+   "name": "calvision-frontend",
+   "private": true,
+-  "version": "0.0.0",
++  "version": "1.0.0",
+   "type": "module",
+   "scripts": {
+     "dev": "vite",
+--- a/frontend/src/components/review/DraftPrompt.jsx
++++ b/frontend/src/components/review/DraftPrompt.jsx
+@@ -0,0 +1,10 @@
++export default function DraftPrompt({ restoreDraft, discardDraft }) {
++  return (<section className="card draft-prompt" aria-label="Незавершённый приём пищи">
++      <h2>У вас есть черновик</h2>
++    <p>Можно восстановить продукты, массу, КБЖУ и тип приёма пищи. Фото потребуется загрузить заново. Восстановление заменит текущий состав; запись в дневнике не появится.</p>
++      <div className="results-actions">
++    <button type="button" className="btn btn-primary" onClick={restoreDraft}>Восстановить черновик</button>
++    <button type="button" className="btn btn-secondary" onClick={discardDraft}>Удалить черновик</button>
++    </div>
++    </section>);
++}
+--- a/frontend/src/components/review/FoodItemEditor.jsx
++++ b/frontend/src/components/review/FoodItemEditor.jsx
+@@ -0,0 +1,27 @@
++import { PORTIONS, PREPARATIONS, foodRule } from '../../config/portions';
++import { hasNutrition } from '../../utils/nutrition';
++
++export default function FoodItemEditor({ item, index, searching, online, onRemove, onRename, onReplace, onFindNutrition, update, changePreparation, updateNutrition }) {
++  return (<article className="card review-item">
++    <div className="review-item-top">
++    <span>Продукт {index+1}{item.recognition_method==='cloud' ? ' · предложено облачной моделью, проверьте' : item.confidence>0 ? ` · ${Math.round(item.confidence*100)}% оценка модели` : ' · введён вручную'}</span>
++    <button type="button" className="review-remove" onClick={()=>onRemove(index)} aria-label={`Удалить продукт ${index+1}`}>Удалить</button>
++    </div>
++    <div className="review-inputs">
++    <label>Название<input required maxLength={255} value={item.name} onChange={e=>onRename(index,e.target.value)}/>
++    </label>
++    <label>Приготовление<select required value={item.preparation || ''} onChange={e=>changePreparation(index,e.target.value)}>
++    <option value="">Уточните приготовление</option>{Object.entries(PREPARATIONS).map(([v,l])=>
++    <option key={v} value={v}>{l}</option>)}</select>
++    </label>
++    <label>Масса, г<input type="number" required min="1" max="3000" step="1" value={item.estimated_mass ?? ''} onChange={e=>update(index,'estimated_mass',e.target.value)}/>
++    </label>{[['calories','Ккал / 100 г',1000],['protein','Белки / 100 г',100],['fat','Жиры / 100 г',100],['carbs','Углеводы / 100 г',100]].map(([k,label,max])=>
++    <label key={k}>{label}<input type="number" required min="0" max={max} step="any" placeholder="Нет данных" value={item.nutrition_per_100g?.[k] ?? ''} onChange={e=>updateNutrition(index,k,e.target.value)}/>
++    </label>)}</div>
++    <p className="portion-hint">Стандартная порция. Вес по фото не определён — уточните перед сохранением.<br/>{PORTIONS[item.portion_category || foodRule(item.name).category].hint}</p>
++    <button type="button" className="btn btn-secondary" onClick={()=>onReplace(index)}>Заменить продукт из справочника</button>{!hasNutrition(item) && <button type="button" className="btn btn-primary" disabled={searching} onClick={()=>onFindNutrition(index,item.name)}>Найти КБЖУ {online ? 'онлайн' : 'в справочнике'}</button>}{(item.confidence>0 || item.portion_category) && <label className="confirm-portion">
++    <input type="checkbox" checked={Boolean(item.mass_confirmed)} onChange={e=>update(index,'mass_confirmed',e.target.checked)}/> Состав, приготовление и общая масса этого продукта проверены</label>}<p>{item.source}{item.source_url && <> · <a href={item.source_url} target="_blank" rel="noreferrer">Источник данных</a>
++    </>}{!hasNutrition(item) ? " · заполните все значения КБЖУ или выберите продукт из справочника" : ""}</p>
++    <p className="review-item-total">{hasNutrition(item) && Number(item.estimated_mass)>0 ? <>В порции: {['calories','protein','fat','carbs'].map((k,i)=>`${['Ккал','Б','Ж','У'][i]} ${Math.round(Number(item.nutrition_per_100g[k])*Number(item.estimated_mass)/100)}${i ? ' г' : ''}`).join(' · ')}</> : 'В порции: нет расчёта — заполните КБЖУ и массу'}</p>
++    </article>);
++}
+--- a/frontend/src/components/review/MealPhoto.jsx
++++ b/frontend/src/components/review/MealPhoto.jsx
+@@ -0,0 +1,11 @@
++export default function MealPhoto({ scan }) {
++  return (<section className="card detected-photo-card">
++    <h2>{scan.manual ? 'Фотография блюда' : 'Что найдено на фото'}</h2>
++    <div className="detected-photo">
++    <img src={scan.preview} alt={scan.manual ? 'Фотография блюда для ручного ввода' : 'Фотография блюда с областями распознавания'}/>{(scan.items || []).flatMap((item,index)=>(item.boxes || []).map((box,j)=>
++    <div key={`${index}-${j}`} className="detected-box" style={{left:`${box[0]*100}%`,top:`${box[1]*100}%`,width:`${(box[2]-box[0])*100}%`,height:`${(box[3]-box[1])*100}%`}}>
++    <span>{index+1}. {item.name}</span>
++    </div>))}</div>
++    <p>{scan.manual ? 'Добавьте продукты из справочника или введите состав и КБЖУ вручную. Фото служит подсказкой; масса указывается вами.' : 'Рамки показывают предложения модели. Проверьте также продукты вне рамок.'}</p>
++    </section>);
++}
+--- a/frontend/src/components/review/MealSummary.jsx
++++ b/frontend/src/components/review/MealSummary.jsx
+@@ -0,0 +1,12 @@
++export default function MealSummary({ items, missingNutrition, totals }) {
++  return (<>
++    <p className="review-help">{!items.length ? 'Добавьте продукт для расчёта.' : missingNutrition ? "Расчёт неполный: найдите КБЖУ для продуктов без данных. Ноль не означает отсутствие калорий." : items.some(item=>(item.confidence>0 || item.portion_category) && !item.mass_confirmed) ? "Предварительный итог: подтвердите состав и массу порций." : "Итог по указанным порциям."}</p>
++    <div className="card review-summary" aria-live="polite">
++    <strong>{totals ? Math.round(totals.calories) : '—'} <small>ккал</small>
++    </strong>
++    <span>Белки {totals ? Math.round(totals.protein) : '—'} г</span>
++    <span>Жиры {totals ? Math.round(totals.fat) : '—'} г</span>
++    <span>Углеводы {totals ? Math.round(totals.carbs) : '—'} г</span>
++    </div>
++    </>);
++}
+--- a/frontend/src/pages/Results.jsx
++++ b/frontend/src/pages/Results.jsx
+@@ -1,4 +1,8 @@
+-import {PORTIONS, PREPARATIONS, foodRule, candidateItem} from '../config/portions';
++import DraftPrompt from '../components/review/DraftPrompt';
++import MealSummary from '../components/review/MealSummary';
++import MealPhoto from '../components/review/MealPhoto';
++import FoodItemEditor from '../components/review/FoodItemEditor';
++import {PREPARATIONS, candidateItem} from '../config/portions';
+ import { useState, useEffect } from 'react';
+ import { useLocation, useNavigate } from 'react-router-dom';
+ import { saveMeal, searchFoods, getFoodCatalog } from '../api/client';
+@@ -66,6 +70,23 @@
+     const nutrition={...item.nutrition_per_100g,[key]:value};
+     return {...item,nutrition_per_100g:nutrition,nutrition_missing:!completeValues(nutrition),source:'КБЖУ введены вручную — проверьте источник',source_url:null};
+   }));
++  const removeItem = index => {
++    setReplaceIndex(null);
++    setItems(items.filter((_, i) => i !== index));
++  };
++  const renameItem = (index, name) => setItems(items.map((entry, i) => i === index ? {
++    ...entry, name, nutrition_missing: true, mass_confirmed: false,
++    preparation: '', portion_category: null,
++    source: 'Название изменено — проверьте КБЖУ', source_url: null,
++    nutrition_per_100g: emptyNutrition(),
++  } : entry));
++  const replaceItem = index => {
++    setReplaceIndex(index); setQuery(''); setCandidate(null); setChoices([]);
++  };
++  const findNutrition = (index, name) => {
++    setReplaceIndex(index); setQuery(name); lookup(name);
++    document.getElementById('food-query')?.scrollIntoView({behavior:'smooth',block:'center'});
++  };
+   const missingNutrition = items.some(item=>!hasNutrition(item));
+   const totals = mealTotals(items);
+   const save = async e => {
+@@ -82,17 +103,17 @@
+     finally { setBusy(false); }
+   };
+   return <div className="results-page"><div className="results-header"><h1>{saved ? 'Приём пищи в дневнике' : 'Проверьте приём пищи'}</h1><p>{saved ? 'Результат сохранён. Он доступен в истории и недельной статистике.' : 'Уточните продукты и массу порций перед сохранением.'}</p></div>
+-    {!saved && pendingDraft && <section className="card draft-prompt" aria-label="Незавершённый приём пищи">
+-      <h2>У вас есть черновик</h2><p>Можно восстановить продукты, массу, КБЖУ и тип приёма пищи. Фото потребуется загрузить заново. Восстановление заменит текущий состав; запись в дневнике не появится.</p>
+-      <div className="results-actions"><button type="button" className="btn btn-primary" onClick={restoreDraft}>Восстановить черновик</button><button type="button" className="btn btn-secondary" onClick={discardDraft}>Удалить черновик</button></div>
+-    </section>}
++    {!saved && pendingDraft && <DraftPrompt restoreDraft={restoreDraft} discardDraft={discardDraft} />}
+     {!saved && draftStatus && <p role="status" className="review-help">{draftStatus}</p>}
+     {!saved && <p className="review-notice">{scan?.manual ? 'Укажите продукты, массу и КБЖУ на 100 г. Запись сохранится только после нажатия «Сохранить в дневник».' : <>Модель находит видимые продукты и может ошибаться или пропускать ингредиенты. Начальная масса задаётся по справочнику порций — это не измерение веса. Уточните приготовление, общую массу каждого продукта, масло и соусы. Оценка модели не означает точность калорий.</>}</p>}
+-    <p className="review-help">{!items.length ? 'Добавьте продукт для расчёта.' : missingNutrition ? "Расчёт неполный: найдите КБЖУ для продуктов без данных. Ноль не означает отсутствие калорий." : items.some(item=>(item.confidence>0 || item.portion_category) && !item.mass_confirmed) ? "Предварительный итог: подтвердите состав и массу порций." : "Итог по указанным порциям."}</p><div className="card review-summary" aria-live="polite"><strong>{totals ? Math.round(totals.calories) : '—'} <small>ккал</small></strong><span>Белки {totals ? Math.round(totals.protein) : '—'} г</span><span>Жиры {totals ? Math.round(totals.fat) : '—'} г</span><span>Углеводы {totals ? Math.round(totals.carbs) : '—'} г</span></div>
+-    {scan?.preview && <section className="card detected-photo-card"><h2>{scan.manual ? 'Фотография блюда' : 'Что найдено на фото'}</h2><div className="detected-photo"><img src={scan.preview} alt={scan.manual ? 'Фотография блюда для ручного ввода' : 'Фотография блюда с областями распознавания'}/>{(scan.items || []).flatMap((item,index)=>(item.boxes || []).map((box,j)=><div key={`${index}-${j}`} className="detected-box" style={{left:`${box[0]*100}%`,top:`${box[1]*100}%`,width:`${(box[2]-box[0])*100}%`,height:`${(box[3]-box[1])*100}%`}}><span>{index+1}. {item.name}</span></div>))}</div><p>{scan.manual ? 'Добавьте продукты из справочника или введите состав и КБЖУ вручную. Фото служит подсказкой; масса указывается вами.' : 'Рамки показывают предложения модели. Проверьте также продукты вне рамок.'}</p></section>}
++    <MealSummary items={items} missingNutrition={missingNutrition} totals={totals} />
++    {scan?.preview && <MealPhoto scan={scan} />}
+     <form onSubmit={save} onInvalid={()=>setError('Заполните название, массу и все четыре значения КБЖУ. Нулевые значения укажите явно.')}><fieldset disabled={busy || saved} className="review-fieldset">
+       <label className="review-meal">Приём пищи <select value={mealType} onChange={e=>setMealType(e.target.value)}>{[['breakfast','Завтрак'],['lunch','Обед'],['dinner','Ужин'],['snack','Перекус']].map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></label>
+-      {items.map((item,index)=><article className="card review-item" key={index}><div className="review-item-top"><span>Продукт {index+1}{item.recognition_method==='cloud' ? ' · предложено облачной моделью, проверьте' : item.confidence>0 ? ` · ${Math.round(item.confidence*100)}% оценка модели` : ' · введён вручную'}</span><button type="button" className="review-remove" onClick={()=>{setReplaceIndex(null);setItems(items.filter((_,i)=>i!==index));}} aria-label={`Удалить продукт ${index+1}`}>Удалить</button></div><div className="review-inputs"><label>Название<input required maxLength={255} value={item.name} onChange={e=>setItems(items.map((entry,i)=>i===index ? {...entry,name:e.target.value,nutrition_missing:true,mass_confirmed:false,preparation:'',portion_category:null,source:'Название изменено — проверьте КБЖУ',source_url:null,nutrition_per_100g:emptyNutrition()} : entry))}/></label><label>Приготовление<select required value={item.preparation || ''} onChange={e=>changePreparation(index,e.target.value)}><option value="">Уточните приготовление</option>{Object.entries(PREPARATIONS).map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></label><label>Масса, г<input type="number" required min="1" max="3000" step="1" value={item.estimated_mass ?? ''} onChange={e=>update(index,'estimated_mass',e.target.value)}/></label>{[['calories','Ккал / 100 г',1000],['protein','Белки / 100 г',100],['fat','Жиры / 100 г',100],['carbs','Углеводы / 100 г',100]].map(([k,label,max])=><label key={k}>{label}<input type="number" required min="0" max={max} step="any" placeholder="Нет данных" value={item.nutrition_per_100g?.[k] ?? ''} onChange={e=>updateNutrition(index,k,e.target.value)}/></label>)}</div><p className="portion-hint">Стандартная порция. Вес по фото не определён — уточните перед сохранением.<br/>{PORTIONS[item.portion_category || foodRule(item.name).category].hint}</p><button type="button" className="btn btn-secondary" onClick={()=>{setReplaceIndex(index);setQuery('');setCandidate(null);setChoices([]);}}>Заменить продукт из справочника</button>{!hasNutrition(item) && <button type="button" className="btn btn-primary" disabled={searching} onClick={()=>{setReplaceIndex(index);setQuery(item.name);lookup(item.name);document.getElementById('food-query')?.scrollIntoView({behavior:'smooth',block:'center'});}}>Найти КБЖУ {online ? 'онлайн' : 'в справочнике'}</button>}{(item.confidence>0 || item.portion_category) && <label className="confirm-portion"><input type="checkbox" checked={Boolean(item.mass_confirmed)} onChange={e=>update(index,'mass_confirmed',e.target.checked)}/> Состав, приготовление и общая масса этого продукта проверены</label>}<p>{item.source}{item.source_url && <> · <a href={item.source_url} target="_blank" rel="noreferrer">Источник данных</a></>}{!hasNutrition(item) ? " · заполните все значения КБЖУ или выберите продукт из справочника" : ""}</p><p className="review-item-total">{hasNutrition(item) && Number(item.estimated_mass)>0 ? <>В порции: {['calories','protein','fat','carbs'].map((k,i)=>`${['Ккал','Б','Ж','У'][i]} ${Math.round(Number(item.nutrition_per_100g[k])*Number(item.estimated_mass)/100)}${i ? ' г' : ''}`).join(' · ')}</> : 'В порции: нет расчёта — заполните КБЖУ и массу'}</p></article>)}
++      {items.map((item,index)=><FoodItemEditor key={index} item={item} index={index}
++        searching={searching} online={online} onRemove={removeItem} onRename={renameItem}
++        onReplace={replaceItem} onFindNutrition={findNutrition} update={update}
++        changePreparation={changePreparation} updateNutrition={updateNutrition} />)}
+       <button type="button" className="btn btn-secondary" onClick={()=>setItems([...items,blankItem()])} disabled={items.length>=50}>+ Добавить продукт или соус</button>
+       <section className="card student-food-catalog" aria-label="Каталог продуктов">
+         <h2>{replaceIndex === null ? "Что было в вашей тарелке?" : `Выберите замену для продукта ${replaceIndex+1}`}</h2>{replaceIndex !== null && <button type="button" className="btn btn-secondary" onClick={()=>setReplaceIndex(null)}>Отменить замену</button>}
